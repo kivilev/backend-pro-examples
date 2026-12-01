@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build and test every example
+        run: |
+          set -e
+          for pom in */pom.xml; do
+            dir=$(dirname "$pom")
+            echo "::group::$dir"
+            (cd "$dir" && mvn -B -ntp verify)
+            echo "::endgroup::"
+          done
