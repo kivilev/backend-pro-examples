@@ -19,9 +19,31 @@
 
 Падение сервиса имитирует `CrashSwitch`. В проде такого класса нет, он нужен только тестам.
 
+## Часть 2. Несколько воркеров и порядок событий
+
+Сервис запущен в нескольких экземплярах, relay работает в каждом. Тесты в [OrderingTest](src/test/java/ru/backendpro/outbox/OrderingTest.java): у заказа два события, `OrderCreated` и `OrderPaid`. Воркер A замирает с заблокированной строкой (`RelayPause`, только для тестов), воркер B в это время делает свой проход, поэтому гонка воспроизводится каждый раз.
+
+| Кейс | Код | Тест | Что доказывает |
+|---|---|---|---|
+| Проблема: только `SKIP LOCKED` | `ConcurrentOutboxRelay.publishSkipLocked`, `OutboxRepository.lockNextBatch` | `problem_skipLockedTwoWorkers_paidBeforeCreated` | B перепрыгнул строку A: в Kafka `OrderPaid` раньше `OrderCreated` |
+| 1. Один relay | `publishAsSingleRelay`, `tryRelayLock` (`pg_try_advisory_xact_lock`) | `fix1_singleRelay_secondInstanceWaits` | пока блокировка у A, B ничего не отправляет |
+| 2. Заказы закреплены за воркерами | `publishOwnShare`, `lockOwnShare` (`aggregate_id % N`) | `fix2_ordersPinnedToWorkers_otherWorkerDoesNotTouchThem` | чужой заказ воркер не трогает |
+| 3. Не обгоняем свой заказ | `publishInOrder`, `lockNextBatchInOrder` (`not exists`) | `fix3_doNotOvertakeOwnOrder_paidWaitsForCreated` | B не берёт `OrderPaid`, пока `OrderCreated` не отправлен |
+| | | `fix3_sendFailed_nextWorkerRetriesCreatedNotPaid` | отправка у A упала: следующий проход берёт снова `OrderCreated`, а не `OrderPaid` |
+
+Для варианта 3 в проде нужен индекс, иначе `not exists` читает всю таблицу:
+
+```sql
+create index on outbox (aggregate_id, id) where published_at is null;
+```
+
+
 ## Что упрощено
 
-- Relay один и забирает пачку до 100 событий в одной транзакции. Несколько воркеров и порядок событий - следующий пост серии.
+- `OutboxRelay` один и забирает пачку до 100 событий в одной транзакции; несколько воркеров - в `ConcurrentOutboxRelay` (часть 2), там методы - один проход шедулера для каждого способа.
+- Порядок в варианте 3 держится по `id`. Если два события одного заказа пишут две параллельные транзакции, `id` может не совпасть с порядком коммитов; в примере события заказа пишутся по одному, в проде строку заказа блокируют на время изменения.
+- В варианте 2 `aggregate_id` - положительное число; для UUID нужен хэш.
+- Транзакция в базе открыта, пока relay ждёт ack от Kafka: в проде пачку держат маленькой и ставят таймаут на отправку.
 - Дубли на стороне получателя не обрабатываются - тоже отдельный пост.
 - Схема создаётся Hibernate (`ddl-auto: create-drop`), в проде - миграции (Flyway/Liquibase).
 

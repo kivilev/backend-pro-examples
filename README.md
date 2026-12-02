@@ -6,7 +6,7 @@
 
 | Папка | Тема |
 |---|---|
-| [java-transactional-outbox](java-transactional-outbox) | Dual write: почему событие в Kafka теряется или уходит без заказа, и как это решает Transactional Outbox |
+| [java-transactional-outbox](java-transactional-outbox) | Dual write: почему событие в Kafka теряется или уходит без заказа, как это решает Transactional Outbox, и как сохранить порядок событий при нескольких воркерах |
 
 ## Как запустить
 
@@ -23,7 +23,7 @@ mvn verify
 
 ## Где автор
 
-- Telegram: [Oracle Developer](https://t.me/oracle_dbd)
+- Telegram: [Про Backend разработку](https://t.me/backend_pro_ru) (Java, Kotlin, PostgreSQL, Kafka) и [Oracle Developer](https://t.me/oracle_dbd)
 - [YouTube](https://www.youtube.com/@pro_backendD) · [LinkedIn](https://linkedin.com/in/kivilev)
 
 Лицензия MIT.
