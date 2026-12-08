@@ -38,13 +38,28 @@ create index on outbox (aggregate_id, id) where published_at is null;
 ```
 
 
+## Часть 3. Дубли и идемпотентный получатель
+
+Outbox доставляет событие «хотя бы один раз»: relay может отправить его повторно (тест `case3_relayCrashAfterSend_duplicateOnRestart` выше), а consumer может прочитать сообщение ещё раз, если упал до коммита оффсета. Защищается получатель - сервис доставки. Relay кладёт id события в заголовок `event-id` (`OutboxMessages`), получатель записывает этот id в `processed_events` в той же транзакции, что и доставку. Тесты в [DuplicatesTest](src/test/java/ru/backendpro/outbox/DuplicatesTest.java).
+
+| Кейс | Код | Тест | Что доказывает |
+|---|---|---|---|
+| Проблема: обработка без проверки | `DeliveryService.handleNaive` | `problem_duplicateDelivered_twoShipments` | одно событие дважды - две доставки |
+| Решение: id события в той же транзакции | `DeliveryService.handle`, `ProcessedEventRepository.markProcessed` (`on conflict do nothing`) | `fix_processedEventInSameTransaction_oneShipment` | повтор упирается в первичный ключ, доставка одна |
+| | | `fix_twoDuplicatesAtOnce_oneShipment` | два повтора одновременно: обработал один, второй insert дождался коммита первого и получил конфликт |
+| | | `fix_crashAfterShipment_retryProcessesOnce` | упали до коммита: откатилась и отметка, повтор обрабатывает событие |
+| Ошибка: отметка в отдельной транзакции | `DeliveryService.handleMarkFirst` | `pitfall_markInSeparateTransaction_crashLosesEvent` | отметка закоммичена, обработка упала: повтор пропускает событие, доставки нет |
+| Целиком через Kafka | `DeliveryListener` | `endToEnd_relayDuplicate_listenerCreatesOneShipment` | relay отправил событие дважды, listener создал одну доставку |
+
+Оффсет Spring Kafka коммитит после выхода из listener (по умолчанию `AckMode.BATCH`), то есть уже после коммита транзакции в базе.
+
 ## Что упрощено
 
 - `OutboxRelay` один и забирает пачку до 100 событий в одной транзакции; несколько воркеров - в `ConcurrentOutboxRelay` (часть 2), там методы - один проход шедулера для каждого способа.
 - Порядок в варианте 3 держится по `id`. Если два события одного заказа пишут две параллельные транзакции, `id` может не совпасть с порядком коммитов; в примере события заказа пишутся по одному, в проде строку заказа блокируют на время изменения.
 - В варианте 2 `aggregate_id` - положительное число; для UUID нужен хэш.
 - Транзакция в базе открыта, пока relay ждёт ack от Kafka: в проде пачку держат маленькой и ставят таймаут на отправку.
-- Дубли на стороне получателя не обрабатываются - тоже отдельный пост.
+- Сервис доставки живёт в том же приложении и той же базе, в жизни это отдельный сервис со своей базой. Таблицу `processed_events` в проде чистят по сроку (дольше, чем может прийти повтор).
 - Схема создаётся Hibernate (`ddl-auto: create-drop`), в проде - миграции (Flyway/Liquibase).
 
 ## Запуск

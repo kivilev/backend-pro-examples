@@ -59,9 +59,7 @@ public class ConcurrentOutboxRelay {
   private int send(List<OutboxEvent> batch) {
     for (OutboxEvent e : batch) {
       pause.beforeSend();
-      kafkaTemplate
-          .send(CheckoutService.TOPIC, e.getAggregateId().toString(), e.getPayload())
-          .join(); // ждём ack брокера
+      kafkaTemplate.send(OutboxMessages.toRecord(e)).join(); // ждём ack брокера
       e.setPublishedAt(Instant.now());
     }
     return batch.size();

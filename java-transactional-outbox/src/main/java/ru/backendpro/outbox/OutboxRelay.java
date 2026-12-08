@@ -33,9 +33,7 @@ public class OutboxRelay {
   @Transactional
   public void publishOutbox() {
     for (OutboxEvent e : outboxRepository.findTop100ByPublishedAtIsNullOrderByIdAsc()) {
-      kafkaTemplate
-          .send(CheckoutService.TOPIC, e.getAggregateId().toString(), e.getPayload())
-          .join(); // ждём ack брокера
+      kafkaTemplate.send(OutboxMessages.toRecord(e)).join(); // ждём ack брокера
       crash.maybeCrash("relay: after send, before publishedAt");
       e.setPublishedAt(Instant.now());
     }
